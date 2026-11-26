@@ -1,7 +1,9 @@
 package com.vitalab.app.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -32,16 +35,20 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.vitalab.app.data.Examen
@@ -86,6 +93,19 @@ fun EncabezadoConVolver(titulo: String, subtitulo: String, onVolver: () -> Unit,
     }
 }
 
+/**
+ * Franja de la marca: degradado turquesa a azul, con el contenido en `onPrimary`. La comparten Inicio y el login,
+ * para que se vean como la misma app. Los textos de dentro deben usar `colorScheme.onPrimary`.
+ */
+@Composable
+fun CabeceraMarca(modifier: Modifier = Modifier, contenido: @Composable ColumnScope.() -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Column(
+        modifier.fillMaxWidth().background(Brush.linearGradient(listOf(c.primary, c.secondary))).padding(24.dp),
+        content = contenido
+    )
+}
+
 /** Etiqueta pequeña; en color coral cuando es un aviso (por ejemplo, ayuno). */
 @Composable
 fun Etiqueta(texto: String, alerta: Boolean = false) {
@@ -102,6 +122,8 @@ fun Etiqueta(texto: String, alerta: Boolean = false) {
 /**
  * Tarjeta de un examen del catálogo. Con `modoAdmin` añade las acciones de administración (editar y
  * desactivar/reactivar); un examen desactivado se ve atenuado y ya no se puede agregar a la orden.
+ * Con `onVerInfo` añade «Más información» (qué mide el examen, según MedlinePlus) junto a Agregar/Quitar; las acciones de
+ * administración siguen en su propia fila, debajo.
  */
 @Composable
 fun ExamenCard(
@@ -111,7 +133,8 @@ fun ExamenCard(
     modifier: Modifier = Modifier,
     modoAdmin: Boolean = false,
     onEditar: () -> Unit = {},
-    onCambiarActivo: () -> Unit = {}
+    onCambiarActivo: () -> Unit = {},
+    onVerInfo: (() -> Unit)? = null
 ) {
     val c = MaterialTheme.colorScheme
     val inactivo = !examen.activo
@@ -146,28 +169,42 @@ fun ExamenCard(
                 Etiqueta(if (examen.ayunoHoras > 0) "Ayuno ${examen.ayunoHoras} h" else "Sin ayuno", alerta = examen.ayunoHoras > 0)
                 Etiqueta(textoEntrega(examen.horasEntrega))
                 if (inactivo) Etiqueta("Desactivado")
-                Spacer(Modifier.weight(1f))
-                val relleno = PaddingValues(horizontal = 12.dp)
-                // Un examen desactivado no se puede pedir: solo se administra (fila de abajo).
-                if (!inactivo && enOrden) {
-                    OutlinedButton(
-                        onClick = onAgregarQuitar,
-                        contentPadding = relleno,
-                        modifier = Modifier.semantics { contentDescription = "Quitar ${examen.nombre} de la orden" }
-                    ) {
-                        Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Quitar")
+            }
+            // Un examen desactivado no se puede pedir (solo se administra, fila de abajo), pero su información sigue disponible.
+            if (onVerInfo != null || !inactivo) {
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val relleno = PaddingValues(horizontal = 12.dp)
+                    if (onVerInfo != null) {
+                        TextButton(
+                            onClick = onVerInfo,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.semantics { contentDescription = "Más información sobre ${examen.nombre}" }
+                        ) {
+                            // Sin ícono: con Poppins y 320 dp de ancho, ícono + texto + «Agregar» ya no caben en la fila.
+                            Text("Más información")
+                        }
                     }
-                } else if (!inactivo) {
-                    Button(
-                        onClick = onAgregarQuitar,
-                        contentPadding = relleno,
-                        modifier = Modifier.semantics { contentDescription = "Agregar ${examen.nombre} a la orden" }
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Agregar")
+                    Spacer(Modifier.weight(1f))
+                    if (!inactivo && enOrden) {
+                        OutlinedButton(
+                            onClick = onAgregarQuitar,
+                            contentPadding = relleno,
+                            modifier = Modifier.semantics { contentDescription = "Quitar ${examen.nombre} de la orden" }
+                        ) {
+                            Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Quitar")
+                        }
+                    } else if (!inactivo) {
+                        Button(
+                            onClick = onAgregarQuitar,
+                            contentPadding = relleno,
+                            modifier = Modifier.semantics { contentDescription = "Agregar ${examen.nombre} a la orden" }
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Agregar")
+                        }
                     }
                 }
             }
@@ -261,9 +298,39 @@ fun EstadoVacio(icono: ImageVector, mensaje: String, textoBoton: String, onClick
 }
 
 /**
+ * Mensaje centrado con ícono y, si se da `textoBoton`, una acción. Como [EstadoVacio] pero con el botón opcional y el color del
+ * ícono a elegir (por ejemplo `colorScheme.error` para un fallo). El mensaje se anuncia a los lectores de pantalla al aparecer.
+ */
+@Composable
+fun EstadoMensaje(
+    icono: ImageVector,
+    mensaje: String,
+    modifier: Modifier = Modifier,
+    colorIcono: Color = MaterialTheme.colorScheme.primary,
+    textoBoton: String? = null,
+    onClick: () -> Unit = {}
+) {
+    Column(
+        modifier.fillMaxWidth().padding(vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Icon(icono, contentDescription = null, tint = colorIcono, modifier = Modifier.size(48.dp))
+        Text(
+            mensaje,
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+        )
+        if (textoBoton != null) Button(onClick = onClick) { Text(textoBoton) }
+    }
+}
+
+/**
  * Campo de texto que muestra su mensaje de error debajo cuando corresponde.
  * Los parámetros desde `modifier` son opcionales: sirven a los formularios que necesitan prefijo ("$"),
- * sufijo ("h"), texto de ayuda o varias líneas. El ícono ahora puede omitirse.
+ * sufijo ("h"), texto de ayuda o varias líneas. El ícono ahora puede omitirse. `acciones`, `transformacion`
+ * (contraseñas), `accesorio` (control al final del campo) y `soloLectura` sirven al login.
  */
 @Composable
 fun CampoValidado(
@@ -281,7 +348,11 @@ fun CampoValidado(
     minLineas: Int = 1,
     maxLineas: Int = 1,
     capitalizacion: KeyboardCapitalization = KeyboardCapitalization.None,
-    imeAction: ImeAction = ImeAction.Default
+    imeAction: ImeAction = ImeAction.Default,
+    acciones: KeyboardActions = KeyboardActions.Default,
+    transformacion: VisualTransformation = VisualTransformation.None,
+    accesorio: (@Composable () -> Unit)? = null,
+    soloLectura: Boolean = false
 ) {
     val conError = mostrarError && error != null
     val textoApoyo = if (conError) error else ayuda
@@ -290,11 +361,15 @@ fun CampoValidado(
         onValueChange = onCambio,
         label = { Text(etiqueta) },
         leadingIcon = if (icono != null) ({ Icon(icono, contentDescription = null) }) else null,
+        trailingIcon = accesorio,
         prefix = if (prefijo != null) ({ Text(prefijo) }) else null,
         suffix = if (sufijo != null) ({ Text(sufijo) }) else null,
         isError = conError,
         supportingText = if (textoApoyo != null) ({ Text(textoApoyo) }) else null,
+        readOnly = soloLectura,
+        visualTransformation = transformacion,
         keyboardOptions = KeyboardOptions(keyboardType = teclado, capitalization = capitalizacion, imeAction = imeAction),
+        keyboardActions = acciones,
         singleLine = maxLineas == 1,
         minLines = minLineas,
         maxLines = maxLineas,

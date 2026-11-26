@@ -23,7 +23,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -34,7 +33,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
@@ -44,12 +46,15 @@ import com.vitalab.app.data.formatoFecha
 import com.vitalab.app.data.indicacionesPreparacion
 import com.vitalab.app.data.local.CitaCompleta
 import com.vitalab.app.data.local.EstadoCita
+import com.vitalab.app.ui.components.BannerError
 import com.vitalab.app.ui.components.EncabezadoPantalla
 import com.vitalab.app.ui.components.Etiqueta
 import com.vitalab.app.ui.components.EstadoVacio
 import com.vitalab.app.ui.components.EtiquetaEstadoCita
 import com.vitalab.app.ui.components.FilaExamenCita
 import com.vitalab.app.ui.components.FilaDato
+import com.vitalab.app.ui.components.FotoOrdenSeccion
+import com.vitalab.app.ui.components.IndicadorProcesando
 import com.vitalab.app.ui.components.TarjetaIndicaciones
 import com.vitalab.app.ui.components.TarjetaResumenCosto
 import com.vitalab.app.ui.components.citaDeEjemplo
@@ -63,17 +68,21 @@ import com.vitalab.app.viewmodel.CitaDetalleViewModel
 fun CitaDetalleScreen(
     viewModel: CitaDetalleViewModel,
     onVolver: () -> Unit,
-    onReprogramar: (citaId: Long) -> Unit
+    onReprogramar: (citaId: Long) -> Unit,
+    /** Abre `FotoOrdenScreen` de esta cita (fotografiar o ver la orden médica). */
+    onFoto: (citaId: Long) -> Unit
 ) {
     val estado by viewModel.uiState.collectAsStateWithLifecycle()
     CitaDetalleContenido(
         estado = estado,
         onVolver = onVolver,
         onReprogramar = onReprogramar,
+        onFoto = onFoto,
         onPedirAccion = viewModel::onPedirAccion,
         onDescartarAccion = viewModel::onDescartarAccion,
         onConfirmarAccion = viewModel::onConfirmarAccion,
-        onMensajeMostrado = viewModel::onMensajeMostrado
+        onMensajeMostrado = viewModel::onMensajeMostrado,
+        onReintentar = viewModel::onReintentar
     )
 }
 
@@ -82,20 +91,35 @@ internal fun CitaDetalleContenido(
     estado: CitaDetalleUiState,
     onVolver: () -> Unit,
     onReprogramar: (Long) -> Unit,
+    onFoto: (Long) -> Unit,
     onPedirAccion: (AccionCita) -> Unit,
     onDescartarAccion: () -> Unit,
     onConfirmarAccion: () -> Unit,
     onMensajeMostrado: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onReintentar: () -> Unit = {}
 ) {
     val snackbar = remember { SnackbarHostState() }
+    // Un error de red se queda a la vista con «Reintentar» (un aviso que desaparece solo se podría perder). Es estado de
+    // pantalla: sobrevive a la rotación y se retira al empezar otro intento o al descartarlo.
+    var errorDeRed by rememberSaveable { mutableStateOf<String?>(null) }
     // Eliminada: no hay nada que mostrar, se vuelve a la lista.
     LaunchedEffect(estado.eliminada) { if (estado.eliminada) onVolver() }
-    // El aviso se limpia al terminar de mostrarse (limpiarlo antes cancelaría este efecto).
+    LaunchedEffect(estado.procesando) { if (estado.procesando) errorDeRed = null }
+    // El aviso se limpia al terminar de mostrarse (limpiarlo antes cancelaría este efecto). Los errores de red no pasan
+    // por el Snackbar: van al banner y el aviso se retira de una vez. Cualquier otro aviso (éxito u error de regla) es el
+    // resultado de un intento nuevo: el banner anterior ya no aplica (si la operación fue tan rápida que `procesando`
+    // no llegó a verse, este es el único rastro del intento).
     LaunchedEffect(estado.mensaje) {
         estado.mensaje?.let {
-            snackbar.showSnackbar(it)
-            onMensajeMostrado()
+            if (estado.mensajeReintentable) {
+                errorDeRed = it
+                onMensajeMostrado()
+            } else {
+                errorDeRed = null
+                snackbar.showSnackbar(it)
+                onMensajeMostrado()
+            }
         }
     }
 
@@ -113,13 +137,22 @@ internal fun CitaDetalleContenido(
                     subtitulo = cita?.let { "${formatoFecha(it.cita.fechaLocal)} · ${it.cita.hora}" } ?: ""
                 )
             }
-            if (estado.procesando) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (estado.procesando) IndicadorProcesando("Procesando…")
+            errorDeRed?.let {
+                BannerError(
+                    mensaje = it,
+                    titulo = "No se pudo completar la acción",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    onReintentar = { errorDeRed = null; onReintentar() },
+                    onDescartar = { errorDeRed = null }
+                )
+            }
             when {
                 estado.noEncontrada -> EstadoVacio(
                     Icons.Filled.Info, "No encontramos esta cita. Puede que ya se haya eliminado.", "Volver a mis citas", onVolver
                 )
                 cita == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                else -> DetalleCita(estado, cita, onReprogramar, onPedirAccion)
+                else -> DetalleCita(estado, cita, onReprogramar, onFoto, onPedirAccion)
             }
         }
     }
@@ -134,6 +167,7 @@ private fun DetalleCita(
     estado: CitaDetalleUiState,
     completa: CitaCompleta,
     onReprogramar: (Long) -> Unit,
+    onFoto: (Long) -> Unit,
     onPedirAccion: (AccionCita) -> Unit
 ) {
     val cita = completa.cita
@@ -181,6 +215,8 @@ private fun DetalleCita(
                 Column(Modifier.padding(top = 4.dp)) { estado.lineas.forEach { FilaExamenCita(it) } }
             }
         }
+
+        FotoOrdenSeccion(foto = estado.foto, onAbrirFoto = { onFoto(cita.id) })
 
         TarjetaResumenCosto(completa.resumen)
         // La preparación solo importa mientras la toma de muestra sigue pendiente.
@@ -272,7 +308,7 @@ private fun estadoDeEjemplo(cita: CitaCompleta, accion: AccionCita? = null) = Ci
 @Composable
 private fun DetalleProgramadaPreview() {
     VitaLabTheme {
-        CitaDetalleContenido(estadoDeEjemplo(citaDeEjemplo(domicilio = true)), {}, {}, {}, {}, {}, {})
+        CitaDetalleContenido(estadoDeEjemplo(citaDeEjemplo(domicilio = true)), {}, {}, {}, {}, {}, {}, {})
     }
 }
 
@@ -280,14 +316,28 @@ private fun DetalleProgramadaPreview() {
 @Composable
 private fun DetalleCompletadaPreview() {
     VitaLabTheme {
-        CitaDetalleContenido(estadoDeEjemplo(citaDeEjemplo(estado = EstadoCita.COMPLETADA)), {}, {}, {}, {}, {}, {})
+        CitaDetalleContenido(estadoDeEjemplo(citaDeEjemplo(estado = EstadoCita.COMPLETADA)), {}, {}, {}, {}, {}, {}, {})
     }
+}
+
+@Preview(showBackground = true, showSystemUi = true)
+@Composable
+private fun DetalleProcesandoPreview() {
+    VitaLabTheme {
+        CitaDetalleContenido(estadoDeEjemplo(citaDeEjemplo()).copy(procesando = true), {}, {}, {}, {}, {}, {}, {})
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun DetalleNoEncontradaPreview() {
+    VitaLabTheme { CitaDetalleContenido(CitaDetalleUiState(cargando = false, noEncontrada = true), {}, {}, {}, {}, {}, {}, {}) }
 }
 
 @Preview(showBackground = true)
 @Composable
 private fun DetalleConfirmarCancelarPreview() {
     VitaLabTheme {
-        CitaDetalleContenido(estadoDeEjemplo(citaDeEjemplo(), AccionCita.CANCELAR), {}, {}, {}, {}, {}, {})
+        CitaDetalleContenido(estadoDeEjemplo(citaDeEjemplo(), AccionCita.CANCELAR), {}, {}, {}, {}, {}, {}, {})
     }
 }

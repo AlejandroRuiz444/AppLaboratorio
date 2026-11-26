@@ -70,8 +70,10 @@ data class AgendarUiState(
 
     val intentado: Boolean = false,
     val enviando: Boolean = false,
-    /** Error de la operación (p. ej. documento ya registrado). Se muestra junto al botón Confirmar. */
+    /** Error de la operación (p. ej. documento ya registrado, sin conexión). Se muestra junto al botón Confirmar. */
     val errorGeneral: String? = null,
+    /** true si el error es de red/servidor y conviene ofrecer «Reintentar» (que vuelve a enviar lo mismo). */
+    val errorReintentable: Boolean = false,
     /** Cita guardada: la pantalla muestra la confirmación con estos datos. La orden ya quedó vacía. */
     val confirmada: CitaCompleta? = null
 ) {
@@ -79,7 +81,7 @@ data class AgendarUiState(
     val ordenVacia: Boolean get() = !cargando && examenes.isEmpty() && confirmada == null
 }
 
-/** Agendar la cita de la orden en curso: paciente + fecha + hora + modalidad. Guarda en Room al confirmar. */
+/** Agendar la cita de la orden en curso: paciente + fecha + hora + modalidad. Al confirmar se envía al servidor y, si responde bien, se guarda en Room. */
 class AgendarViewModel(
     private val repo: LabRepository,
     private val hoy: () -> LocalDate = { LocalDate.now() }
@@ -117,8 +119,11 @@ class AgendarViewModel(
     fun onDomicilioChange(valor: Boolean) = cambiar { it.copy(domicilio = valor) }
     fun onDireccionChange(texto: String) = cambiar { it.copy(direccion = texto) }
 
+    /** «Reintentar» tras un error de red: es el mismo envío. */
+    fun onReintentar() = onConfirmar()
+
     fun onConfirmar() {
-        cambiar { it.copy(intentado = true, errorGeneral = null) }
+        cambiar { it.copy(intentado = true, errorGeneral = null, errorReintentable = false) }
         val s = _estado.value
         if (s.cargando || s.enviando || s.confirmada != null || !esValido(s)) return
         _estado.update { it.copy(enviando = true) }
@@ -134,7 +139,7 @@ class AgendarViewModel(
             _estado.update {
                 when (r) {
                     is Resultado.Exito -> it.copy(enviando = false, confirmada = r.valor)
-                    is Resultado.Error -> it.copy(enviando = false, errorGeneral = r.mensaje)
+                    is Resultado.Error -> it.copy(enviando = false, errorGeneral = r.mensaje, errorReintentable = r.reintentable)
                 }
             }
         }

@@ -24,10 +24,12 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -38,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,11 +60,14 @@ import com.vitalab.app.data.formatoFecha
 import com.vitalab.app.data.formatoPesos
 import com.vitalab.app.data.local.CitaCompleta
 import com.vitalab.app.data.local.EstadoCita
+import com.vitalab.app.data.remote.MENSAJE_SIN_CONEXION
+import com.vitalab.app.ui.components.BannerError
 import com.vitalab.app.ui.components.DatoConIcono
 import com.vitalab.app.ui.components.EncabezadoPantalla
 import com.vitalab.app.ui.components.EstadoVacio
 import com.vitalab.app.ui.components.EtiquetaEstadoCita
 import com.vitalab.app.ui.components.citaDeEjemplo
+import com.vitalab.app.ui.components.textoBannerSincronizacion
 import com.vitalab.app.ui.theme.VitaLabTheme
 import com.vitalab.app.viewmodel.CitasUiState
 import com.vitalab.app.viewmodel.CitasViewModel
@@ -88,7 +94,10 @@ fun CitasScreen(
         onLimpiarFiltros = { texto = ""; viewModel.onLimpiarFiltros() },
         onVerCita = onVerCita,
         onAgendar = onAgendar,
-        onVerEstadisticas = onVerEstadisticas
+        onVerEstadisticas = onVerEstadisticas,
+        onRefrescar = viewModel::onRefrescar,
+        onReintentar = viewModel::onReintentar,
+        onDescartarError = viewModel::onDescartarError
     )
 }
 
@@ -99,6 +108,7 @@ private val FILTROS_ESTADO: List<Pair<String, EstadoCita?>> = listOf(
     "Canceladas" to EstadoCita.CANCELADA
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CitasContenido(
     estado: CitasUiState,
@@ -109,7 +119,10 @@ internal fun CitasContenido(
     onVerCita: (Long) -> Unit,
     onAgendar: () -> Unit,
     onVerEstadisticas: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRefrescar: () -> Unit = {},
+    onReintentar: () -> Unit = {},
+    onDescartarError: () -> Unit = {}
 ) {
     val hayLista = !estado.cargando && estado.citas.isNotEmpty()
     Scaffold(
@@ -131,29 +144,61 @@ internal fun CitasContenido(
         Column(Modifier.padding(relleno).fillMaxSize()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 EncabezadoPantalla("Mis citas", subtituloLista(estado), Modifier.weight(1f))
+                // Sincronizar con el servidor a mano; mientras lo hace queda deshabilitado (la lista también se puede arrastrar).
+                IconButton(onClick = onRefrescar, enabled = !estado.sincronizando) {
+                    Icon(
+                        Icons.Filled.Refresh,
+                        contentDescription = if (estado.sincronizando) "Actualizando citas" else "Actualizar citas"
+                    )
+                }
                 TextButton(onClick = onVerEstadisticas, modifier = Modifier.padding(end = 8.dp)) {
                     Text("Estadísticas")
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(18.dp))
                 }
             }
+            estado.errorSincronizacion?.let { error ->
+                val texto = textoBannerSincronizacion(error, hayDatos = estado.citas.isNotEmpty())
+                BannerError(
+                    mensaje = texto.detalle,
+                    titulo = texto.titulo,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    onReintentar = if (estado.errorReintentable) onReintentar else null,
+                    onDescartar = onDescartarError
+                )
+            }
             BuscadorCitas(busqueda, onBusquedaChange)
             FiltrosEstado(estado.estadoFiltro, onEstadoFiltroChange)
-            when {
-                estado.cargando -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                estado.citas.isEmpty() && estado.hayFiltros -> EstadoVacio(
-                    Icons.Filled.Search, "No encontramos citas con esos filtros.", "Limpiar filtros", onLimpiarFiltros
-                )
-                estado.citas.isEmpty() -> EstadoVacio(
-                    Icons.Filled.DateRange,
-                    "Aún no tienes citas. Agrega exámenes a tu orden y agenda tu toma de muestra.",
-                    "Agendar cita",
-                    onAgendar
-                )
-                else -> LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 88.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(estado.citas, key = { it.cita.id }) { item -> TarjetaCita(item, onClick = { onVerCita(item.cita.id) }) }
+            PullToRefreshBox(isRefreshing = estado.sincronizando, onRefresh = onRefrescar, modifier = Modifier.fillMaxSize()) {
+                when {
+                    estado.cargando -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    estado.citas.isEmpty() && estado.hayFiltros -> EstadoVacio(
+                        Icons.Filled.Search, "No encontramos citas con esos filtros.", "Limpiar filtros", onLimpiarFiltros
+                    )
+                    // Aún sin nada guardado y preguntando al servidor: no decir «no tienes citas» antes de saberlo.
+                    estado.citas.isEmpty() && estado.sincronizando -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            "Buscando tus citas en el servidor…",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    estado.citas.isEmpty() -> EstadoVacio(
+                        Icons.Filled.DateRange,
+                        if (estado.errorSincronizacion != null) {
+                            "Aún no hay citas guardadas en este teléfono."
+                        } else {
+                            "Aún no tienes citas. Agrega exámenes a tu orden y agenda tu toma de muestra."
+                        },
+                        "Agendar cita",
+                        onAgendar
+                    )
+                    else -> LazyColumn(
+                        Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 88.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(estado.citas, key = { it.cita.id }) { item -> TarjetaCita(item, onClick = { onVerCita(item.cita.id) }) }
+                    }
                 }
             }
         }
@@ -164,7 +209,11 @@ private fun plural(n: Int, singular: String, plural: String) = if (n == 1) "1 $s
 
 private fun subtituloLista(estado: CitasUiState): String = when {
     estado.cargando -> "Cargando citas…"
-    estado.citas.isEmpty() -> if (estado.hayFiltros) "Sin resultados" else "Aún sin citas"
+    estado.citas.isEmpty() -> when {
+        estado.hayFiltros -> "Sin resultados"
+        estado.sincronizando -> "Buscando tus citas…"
+        else -> "Aún sin citas"
+    }
     else -> {
         val programadas = estado.citas.count { it.cita.estado == EstadoCita.PROGRAMADA }
         val total = plural(estado.citas.size, "cita", "citas")
@@ -273,4 +322,32 @@ private fun CitasFiltroSinResultadosPreview() {
 @Composable
 private fun CitasVaciasPreview() {
     VitaLabTheme { CitasContenido(CitasUiState(cargando = false), "", {}, {}, {}, {}, {}, {}) }
+}
+
+@Preview(showBackground = true, showSystemUi = true)
+@Composable
+private fun CitasSinConexionPreview() {
+    VitaLabTheme {
+        CitasContenido(
+            CitasUiState(citasDeEjemplo, cargando = false, errorSincronizacion = MENSAJE_SIN_CONEXION, errorReintentable = true),
+            "", {}, {}, {}, {}, {}, {}
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun CitasSincronizandoPreview() {
+    VitaLabTheme { CitasContenido(CitasUiState(citasDeEjemplo, cargando = false, sincronizando = true), "", {}, {}, {}, {}, {}, {}) }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun CitasErrorSinDatosPreview() {
+    VitaLabTheme {
+        CitasContenido(
+            CitasUiState(cargando = false, errorSincronizacion = "El servidor respondió 500.", errorReintentable = true),
+            "", {}, {}, {}, {}, {}, {}
+        )
+    }
 }

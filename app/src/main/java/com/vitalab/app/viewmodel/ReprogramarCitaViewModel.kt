@@ -42,15 +42,17 @@ data class ReprogramarUiState(
     val errorFecha: String? = null,
     val errorHora: String? = null,
     val errorDireccion: String? = null,
-    /** Error que no pertenece a un campo (p. ej. la cita cambió de estado mientras editabas). */
+    /** Error que no pertenece a un campo (p. ej. la cita cambió de estado mientras editabas, o no hay conexión). */
     val errorGeneral: String? = null,
+    /** true si el error es de red/servidor y conviene ofrecer «Reintentar». */
+    val errorReintentable: Boolean = false,
     val intentado: Boolean = false,
     val guardando: Boolean = false,
     /** Pasa a true cuando se guardó: la pantalla debe volver atrás. */
     val guardado: Boolean = false
 )
 
-/** Reprogramar una cita PROGRAMADA (id en la ruta): fecha, hora y modalidad/dirección. */
+/** Reprogramar una cita PROGRAMADA (id en la ruta): fecha, hora y modalidad/dirección. Se guarda primero en el servidor (PUT) y luego en Room. */
 class ReprogramarCitaViewModel(
     private val repo: LabRepository,
     savedStateHandle: SavedStateHandle,
@@ -83,8 +85,11 @@ class ReprogramarCitaViewModel(
     fun onDomicilioChange(valor: Boolean) = cambiar { it.copy(domicilio = valor) }
     fun onDireccionChange(texto: String) = cambiar { it.copy(direccion = texto) }
 
+    /** «Reintentar» tras un error de red: es el mismo guardado. */
+    fun onReintentar() = onGuardar()
+
     fun onGuardar() {
-        cambiar { it.copy(intentado = true, errorGeneral = null) }
+        cambiar { it.copy(intentado = true, errorGeneral = null, errorReintentable = false) }
         val s = _estado.value
         if (s.cargando || s.guardando || s.guardado || !esValido(s)) return
         _estado.update { it.copy(guardando = true) }
@@ -93,7 +98,7 @@ class ReprogramarCitaViewModel(
             _estado.update {
                 when (r) {
                     is Resultado.Exito -> it.copy(guardando = false, guardado = true)
-                    is Resultado.Error -> it.copy(guardando = false, errorGeneral = r.mensaje)
+                    is Resultado.Error -> it.copy(guardando = false, errorGeneral = r.mensaje, errorReintentable = r.reintentable)
                 }
             }
         }

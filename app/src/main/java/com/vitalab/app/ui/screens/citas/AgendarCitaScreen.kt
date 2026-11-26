@@ -35,16 +35,15 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -60,6 +59,9 @@ import com.vitalab.app.data.indicacionesPreparacion
 import com.vitalab.app.data.local.CitaCompleta
 import com.vitalab.app.data.local.Paciente
 import com.vitalab.app.data.proximasFechas
+import com.vitalab.app.data.remote.MENSAJE_SIN_CONEXION
+import com.vitalab.app.ui.components.BannerError
+import com.vitalab.app.ui.components.BotonEnvio
 import com.vitalab.app.ui.components.CampoValidado
 import com.vitalab.app.ui.components.EncabezadoPantalla
 import com.vitalab.app.ui.components.EstadoVacio
@@ -103,7 +105,7 @@ fun AgendarCitaScreen(
             onTelefonoChange = viewModel::onTelefonoChange, onCorreoChange = viewModel::onCorreoChange,
             onFechaChange = viewModel::onFechaChange, onHoraChange = viewModel::onHoraChange,
             onDomicilioChange = viewModel::onDomicilioChange, onDireccionChange = viewModel::onDireccionChange,
-            onConfirmar = viewModel::onConfirmar
+            onConfirmar = viewModel::onConfirmar, onReintentar = viewModel::onReintentar
         )
     )
 }
@@ -124,7 +126,8 @@ internal class AgendarAcciones(
     val onHoraChange: (String) -> Unit = {},
     val onDomicilioChange: (Boolean) -> Unit = {},
     val onDireccionChange: (String) -> Unit = {},
-    val onConfirmar: () -> Unit = {}
+    val onConfirmar: () -> Unit = {},
+    val onReintentar: () -> Unit = {}
 )
 
 @Composable
@@ -161,7 +164,15 @@ private fun CabeceraAgendar(subtitulo: String, onVolver: () -> Unit) {
 @Composable
 private fun ColumnScope.Formulario(estado: AgendarUiState, acciones: AgendarAcciones) {
     CabeceraAgendar("${conteo(estado.examenes.size, "examen", "exámenes")} · ${formatoPesos(estado.resumen.total)}", acciones.onVolver)
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+    val scroll = rememberScrollState()
+    // El banner de error nace al final del formulario: sin esto queda cortado bajo el borde y «Reintentar» fuera de pantalla.
+    LaunchedEffect(estado.errorGeneral) {
+        if (estado.errorGeneral != null) {
+            withFrameNanos { }
+            scroll.animateScrollTo(scroll.maxValue)
+        }
+    }
+    Column(Modifier.weight(1f).verticalScroll(scroll)) {
         PasoFormulario(1, "Paciente", completo = pacienteListo(estado)) { SeccionPaciente(estado, acciones) }
         PasoFormulario(2, "Fecha", completo = estado.fecha != null) {
             SelectorFecha(estado.fechasDisponibles, estado.fecha, acciones.onFechaChange, estado.errorFecha)
@@ -175,18 +186,16 @@ private fun ColumnScope.Formulario(estado: AgendarUiState, acciones: AgendarAcci
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             TarjetaResumenCosto(estado.resumen)
             TarjetaIndicaciones(estado.indicaciones)
-            // El error del repositorio (p. ej. documento repetido) va junto al botón y se anuncia a TalkBack.
+            // El error del servidor o de la red (o de una regla, p. ej. documento repetido) va junto al botón y se anuncia a
+            // TalkBack. Lo que se llenó arriba no se toca: «Reintentar» manda exactamente lo mismo.
             estado.errorGeneral?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                BannerError(
+                    mensaje = it,
+                    titulo = "No se pudo agendar la cita",
+                    onReintentar = if (estado.errorReintentable) acciones.onReintentar else null
                 )
             }
-            Button(onClick = acciones.onConfirmar, enabled = !estado.enviando, modifier = Modifier.fillMaxWidth()) {
-                Text(if (estado.enviando) "Guardando…" else "Confirmar cita")
-            }
+            BotonEnvio("Confirmar cita", "Enviando…", estado.enviando, acciones.onConfirmar, Modifier.fillMaxWidth())
             if (estado.intentado && hayErrores(estado)) {
                 Text("Revisa los campos marcados en rojo.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
@@ -300,7 +309,7 @@ private fun ConfirmacionCita(completa: CitaCompleta, acciones: AgendarAcciones) 
         Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(72.dp))
         Text("¡Cita confirmada!", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Cita guardada para ${paciente.nombre}. Puedes verla cuando quieras en la pestaña Citas.",
+            "Cita registrada para ${paciente.nombre}. Puedes verla cuando quieras en la pestaña Citas, incluso sin conexión.",
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center
         )
@@ -373,6 +382,23 @@ private fun AgendarPacienteRegistradoPreview() {
 private fun AgendarSinPacientesConErroresPreview() {
     VitaLabTheme {
         AgendarCitaContenido(estadoDeEjemplo(ModoPaciente.NUEVO, pacientes = emptyList(), intentado = true), AgendarAcciones())
+    }
+}
+
+@Preview(showBackground = true, showSystemUi = true)
+@Composable
+private fun AgendarEnviandoPreview() {
+    VitaLabTheme { AgendarCitaContenido(estadoDeEjemplo().copy(enviando = true), AgendarAcciones()) }
+}
+
+@Preview(showBackground = true, showSystemUi = true)
+@Composable
+private fun AgendarSinConexionPreview() {
+    VitaLabTheme {
+        AgendarCitaContenido(
+            estadoDeEjemplo().copy(errorGeneral = MENSAJE_SIN_CONEXION, errorReintentable = true),
+            AgendarAcciones()
+        )
     }
 }
 

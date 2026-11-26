@@ -74,7 +74,9 @@ fun ExamenesScreen(
     viewModel: CatalogoViewModel,
     onVerOrden: () -> Unit,
     onNuevoExamen: () -> Unit,
-    onEditarExamen: (examenId: Int) -> Unit
+    onEditarExamen: (examenId: Int) -> Unit,
+    /** Abre `ExamenInfoScreen` (qué mide el examen, según MedlinePlus) desde el botón «Más información» de la tarjeta. */
+    onVerInfo: (examenId: Int) -> Unit
 ) {
     val estado by viewModel.uiState.collectAsStateWithLifecycle()
     ExamenesContenido(
@@ -87,7 +89,8 @@ fun ExamenesScreen(
         onCambiarActivo = viewModel::onCambiarActivo,
         onVerOrden = onVerOrden,
         onNuevoExamen = onNuevoExamen,
-        onEditarExamen = onEditarExamen
+        onEditarExamen = onEditarExamen,
+        onVerInfo = onVerInfo
     )
 }
 
@@ -102,7 +105,8 @@ internal fun ExamenesContenido(
     onCambiarActivo: (Examen) -> Unit,
     onVerOrden: () -> Unit,
     onNuevoExamen: () -> Unit,
-    onEditarExamen: (Int) -> Unit
+    onEditarExamen: (Int) -> Unit,
+    onVerInfo: (Int) -> Unit = {}
 ) {
     val busqueda = estado.busqueda
     val categoria = estado.categoria
@@ -173,7 +177,8 @@ internal fun ExamenesContenido(
                             onAgregarQuitar = { onAlternarOrden(examen.id) },
                             modoAdmin = estado.modoAdmin,
                             onEditar = { onEditarExamen(examen.id) },
-                            onCambiarActivo = { pendienteId = examen.id }
+                            onCambiarActivo = { pendienteId = examen.id },
+                            onVerInfo = { onVerInfo(examen.id) }
                         )
                     }
                 }

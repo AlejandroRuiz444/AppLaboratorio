@@ -3,7 +3,6 @@
 package com.vitalab.app.ui.screens
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,13 +18,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,11 +36,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +61,7 @@ import com.vitalab.app.data.local.Cita
 import com.vitalab.app.data.local.CitaCompleta
 import com.vitalab.app.data.local.CitaExamen
 import com.vitalab.app.data.local.Paciente
+import com.vitalab.app.ui.components.CabeceraMarca
 import com.vitalab.app.ui.components.Etiqueta
 import com.vitalab.app.ui.components.IconoEstadisticas
 import com.vitalab.app.ui.components.conteo
@@ -63,7 +70,7 @@ import com.vitalab.app.viewmodel.InicioUiState
 import com.vitalab.app.viewmodel.InicioViewModel
 import java.time.LocalDate
 
-/** Pantalla de inicio: marca, próxima cita (de Room), accesos rápidos, más solicitados y datos de la sede. */
+/** Pantalla de inicio: marca y usuario activo, próxima cita (de Room), accesos rápidos, más solicitados y datos de la sede. */
 @Composable
 fun InicioScreen(
     viewModel: InicioViewModel,
@@ -73,7 +80,7 @@ fun InicioScreen(
     onVerEstadisticas: () -> Unit
 ) {
     val estado by viewModel.uiState.collectAsStateWithLifecycle()
-    InicioContenido(estado, onVerExamenes, onVerOrden, onVerCita, onVerEstadisticas)
+    InicioContenido(estado, onVerExamenes, onVerOrden, onVerCita, onVerEstadisticas, onCerrarSesion = viewModel::onCerrarSesion)
 }
 
 @Composable
@@ -82,16 +89,19 @@ internal fun InicioContenido(
     onVerExamenes: () -> Unit,
     onVerOrden: () -> Unit,
     onVerCita: (Long) -> Unit,
-    onVerEstadisticas: () -> Unit
+    onVerEstadisticas: () -> Unit,
+    onCerrarSesion: () -> Unit = {}
 ) {
     val cita = estado.proximaCita
     val examenesEnOrden = estado.examenesEnOrden
+    // Solo la bandera (sobrevive a la rotación): la sesión no se toca hasta confirmar.
+    var confirmandoSalida by rememberSaveable { mutableStateOf(false) }
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item { EncabezadoMarca() }
+        item { EncabezadoMarca(estado.nombreUsuario, onCerrarSesion = { confirmandoSalida = true }) }
         // Mientras Room responde no se dibuja ninguna de las dos tarjetas, para que la invitación no parpadee antes de la cita.
         if (!estado.cargando) {
             item {
@@ -124,17 +134,29 @@ internal fun InicioContenido(
         }
         item { TarjetaSede(Modifier.padding(horizontal = 16.dp)) }
     }
+
+    if (confirmandoSalida) {
+        val nombre = estado.nombreUsuario
+        AlertDialog(
+            onDismissRequest = { confirmandoSalida = false },
+            title = { Text("¿Cerrar sesión?") },
+            text = {
+                Text(
+                    (if (nombre.isNotBlank()) "Saldrás de la cuenta de $nombre. " else "Saldrás de tu cuenta. ") +
+                        "No se borra nada: tus pacientes, citas y orden estarán cuando vuelvas a entrar."
+                )
+            },
+            confirmButton = { TextButton(onClick = { confirmandoSalida = false; onCerrarSesion() }) { Text("Cerrar sesión") } },
+            dismissButton = { TextButton(onClick = { confirmandoSalida = false }) { Text("Cancelar") } }
+        )
+    }
 }
 
+/** Marca de VitaLab y, debajo, quién tiene la sesión abierta con la salida a mano. */
 @Composable
-private fun EncabezadoMarca() {
+private fun EncabezadoMarca(nombreUsuario: String, onCerrarSesion: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .background(Brush.linearGradient(listOf(c.primary, c.secondary)))
-            .padding(24.dp)
-    ) {
+    CabeceraMarca {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Image(painterResource(R.drawable.ic_logo), contentDescription = "Logo de VitaLab", modifier = Modifier.size(76.dp))
             Spacer(Modifier.width(16.dp))
@@ -142,6 +164,26 @@ private fun EncabezadoMarca() {
                 Text("VitaLab", style = MaterialTheme.typography.headlineMedium, color = c.onPrimary)
                 Text("Laboratorio Clínico", style = MaterialTheme.typography.titleMedium, color = c.onPrimary)
                 Text("Resultados confiables, atención humana", style = MaterialTheme.typography.bodySmall, color = c.onPrimary)
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (nombreUsuario.isNotBlank()) {
+                Icon(Icons.Filled.Person, contentDescription = null, tint = c.onPrimary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Hola, $nombreUsuario",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = c.onPrimary,
+                    maxLines = 2,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            TextButton(onClick = onCerrarSesion, colors = ButtonDefaults.textButtonColors(contentColor = c.onPrimary)) {
+                Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Cerrar sesión")
             }
         }
     }
@@ -284,7 +326,7 @@ private fun InicioConCitaPreview() {
         InicioContenido(
             InicioUiState(
                 proximaCita = citaDeEjemplo(), examenesEnOrden = 2, totalExamenes = 11,
-                destacados = catalogoExamenes.take(4), cargando = false
+                destacados = catalogoExamenes.take(4), nombreUsuario = "Ana Torres", cargando = false
             ),
             onVerExamenes = {}, onVerOrden = {}, onVerCita = {}, onVerEstadisticas = {}
         )

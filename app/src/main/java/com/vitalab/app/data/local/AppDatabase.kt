@@ -10,14 +10,18 @@ import androidx.room.TypeConverters
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.vitalab.app.data.Examen
 import com.vitalab.app.data.catalogoExamenes
+import java.security.MessageDigest
 
 @Database(
-    entities = [Examen::class, Paciente::class, Cita::class, CitaExamen::class, OrdenItem::class, OrdenAjuste::class],
-    version = 1,
+    entities = [
+        Usuario::class, Examen::class, Paciente::class, Cita::class, CitaExamen::class, OrdenItem::class, OrdenAjuste::class
+    ],
+    version = 2,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
+    abstract fun usuarioDao(): UsuarioDao
     abstract fun examenDao(): ExamenDao
     abstract fun pacienteDao(): PacienteDao
     abstract fun citaDao(): CitaDao
@@ -34,20 +38,40 @@ abstract class AppDatabase : RoomDatabase() {
             } else {
                 Room.databaseBuilder(context, AppDatabase::class.java, NOMBRE)
             }
-            return constructor.addCallback(SembrarCatalogo).build()
+            // Sin fallbackToDestructiveMigration: si falta una migración la app falla en voz alta en vez de borrar datos.
+            return constructor.addMigrations(MIGRACION_1_2).addCallback(SembrarDatos).build()
         }
     }
 }
 
+/** Hash SHA-256 en hexadecimal. Ver el aviso de seguridad en [Usuario]. */
+fun hashClave(clave: String): String =
+    MessageDigest.getInstance("SHA-256").digest(clave.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+/** Usuarios de prueba (se siembran al crear la base y en la migración 1 -> 2). */
+val usuariosDePrueba = listOf(
+    Usuario(1, "ana", hashClave("1234"), "Ana Torres"),
+    Usuario(2, "carlos", hashClave("1234"), "Carlos Mejía")
+)
+
 /**
- * Siembra el catálogo una sola vez, cuando Room crea el archivo de la base.
+ * Siembra usuarios y catálogo una sola vez, cuando Room crea el archivo de la base.
  *
  * Se escribe con el `db` que llega a `onCreate` y NO con un DAO: en ese momento la instancia de
  * AppDatabase todavía no está lista (usar `instancia.examenDao()` aquí lanza error o se cuelga).
- * Corre dentro de la transacción de creación: o quedan los 11 exámenes o no queda nada.
+ * Corre dentro de la transacción de creación: o queda todo o no queda nada.
  */
-private object SembrarCatalogo : RoomDatabase.Callback() {
+private object SembrarDatos : RoomDatabase.Callback() {
     override fun onCreate(db: SupportSQLiteDatabase) {
+        usuariosDePrueba.forEach { u ->
+            val fila = ContentValues().apply {
+                put("id", u.id)
+                put("usuario", u.usuario)
+                put("claveHash", u.claveHash)
+                put("nombre", u.nombre)
+            }
+            db.insert("usuarios", SQLiteDatabase.CONFLICT_ABORT, fila)
+        }
         catalogoExamenes.forEach { e ->
             val fila = ContentValues().apply {
                 put("id", e.id)
@@ -60,6 +84,7 @@ private object SembrarCatalogo : RoomDatabase.Callback() {
                 put("horasEntrega", e.horasEntrega)
                 put("indicacion", e.indicacion)
                 put("activo", if (e.activo) 1 else 0)
+                put("loinc", e.loinc)
             }
             db.insert("examenes", SQLiteDatabase.CONFLICT_ABORT, fila)
         }

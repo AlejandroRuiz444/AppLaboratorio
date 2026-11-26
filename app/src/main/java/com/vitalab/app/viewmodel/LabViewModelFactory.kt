@@ -16,6 +16,7 @@ class LabViewModelFactory(private val container: AppContainer) : ViewModelProvid
     override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
         val repo = container.repositorio
         return when (modelClass) {
+            LoginViewModel::class.java -> LoginViewModel(repo)
             InicioViewModel::class.java -> InicioViewModel(repo)
             CatalogoViewModel::class.java -> CatalogoViewModel(repo)
             ExamenFormViewModel::class.java -> ExamenFormViewModel(repo, extras.createSavedStateHandle())
@@ -24,6 +25,8 @@ class LabViewModelFactory(private val container: AppContainer) : ViewModelProvid
             CitasViewModel::class.java -> CitasViewModel(repo)
             CitaDetalleViewModel::class.java -> CitaDetalleViewModel(repo, extras.createSavedStateHandle())
             ReprogramarCitaViewModel::class.java -> ReprogramarCitaViewModel(repo, extras.createSavedStateHandle())
+            FotoOrdenViewModel::class.java -> FotoOrdenViewModel(repo, container.luzAmbiente, extras.createSavedStateHandle())
+            ExamenInfoViewModel::class.java -> ExamenInfoViewModel(repo, extras.createSavedStateHandle())
             PacientesViewModel::class.java -> PacientesViewModel(repo)
             PacienteFormViewModel::class.java -> PacienteFormViewModel(repo, extras.createSavedStateHandle())
             EstadisticasViewModel::class.java -> EstadisticasViewModel(repo)

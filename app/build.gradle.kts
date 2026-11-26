@@ -10,6 +10,10 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+// URL base de la API propia (MockAPI). Se puede cambiar con -Pvitalab.apiBaseUrl=... o en gradle.properties.
+val apiBaseUrl = (project.findProperty("vitalab.apiBaseUrl") as String?)
+    ?: "https://6b07ba9658419b87a4388c1d.mockapi.io/app/"
+
 android {
     namespace = "com.vitalab.app"
     compileSdk = 35
@@ -20,6 +24,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
+        buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
     }
 
     buildTypes {
@@ -36,6 +41,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     testOptions {
         // Robolectric necesita los recursos/manifest para levantar un Context real en la JVM.
@@ -63,7 +69,14 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
 
+    // API propia (citas) y MedlinePlus: Retrofit + Gson sobre OkHttp (timeouts de 15 s en el cliente).
+    implementation("com.squareup.retrofit2:retrofit:2.11.0")
+    implementation("com.squareup.retrofit2:converter-gson:2.11.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
     testImplementation("junit:junit:4.13.2")
+    // Servidor HTTP local para probar GET/POST/PUT/DELETE reales sin internet.
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     // Pruebas de DAO/repositorio con Room en memoria, en la JVM (sin emulador).
     testImplementation("org.robolectric:robolectric:4.14.1")

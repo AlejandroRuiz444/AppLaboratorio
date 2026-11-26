@@ -110,7 +110,9 @@ class ExamenFormViewModel(
                     horasEntrega = s.horasEntrega.trim().toInt(),
                     indicacion = s.indicacion.trim(),
                     // Activar/desactivar se hace desde el catálogo, no desde este formulario.
-                    activo = original?.activo ?: true
+                    activo = original?.activo ?: true,
+                    // El formulario no edita el LOINC: si no se conserva, editar un examen le borraría la información externa.
+                    loinc = original?.loinc
                 )
             )
             _estado.update { it.copy(guardando = false, guardado = true) }

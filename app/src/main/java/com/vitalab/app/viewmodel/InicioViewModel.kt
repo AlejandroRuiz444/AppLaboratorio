@@ -18,26 +18,32 @@ data class InicioUiState(
     /** Exámenes activos del catálogo. */
     val totalExamenes: Int = 0,
     val destacados: List<Examen> = emptyList(),
+    /** Nombre para mostrar del usuario con sesión («Ana Torres») para el saludo; vacío mientras carga. */
+    val nombreUsuario: String = "",
     val cargando: Boolean = true
 )
 
 class InicioViewModel(
-    repo: LabRepository,
+    private val repo: LabRepository,
     hoy: () -> LocalDate = { LocalDate.now() }
 ) : ViewModel() {
 
     val uiState: StateFlow<InicioUiState> = combine(
-        repo.citasProgramadasDesde(hoy().toEpochDay()), repo.orden(), repo.examenesActivos()
-    ) { programadas, orden, activos ->
+        repo.citasProgramadasDesde(hoy().toEpochDay()), repo.orden(), repo.examenesActivos(), repo.usuarioActual()
+    ) { programadas, orden, activos, usuario ->
         InicioUiState(
             // Room ordena por día; dentro del mismo día se desempata por la posición de la hora en FRANJAS.
             proximaCita = programadas.minWithOrNull(compareBy({ it.cita.fecha }, { FRANJAS.indexOf(it.cita.hora) })),
             examenesEnOrden = orden.size,
             totalExamenes = activos.size,
             destacados = activos.filter { it.id in DESTACADOS },
+            nombreUsuario = usuario?.nombre.orEmpty(),
             cargando = false
         )
     }.stateIn(viewModelScope, Suscripcion, InicioUiState())
+
+    /** Cierra la sesión: `LabRoot` ve que ya no hay usuario y muestra el login (y descarta toda la pila de pantallas). */
+    fun onCerrarSesion() = repo.cerrarSesion()
 
     private companion object {
         /** Cuadro hemático, glucosa, perfil lipídico, parcial de orina, TSH (los de la tarjeta "Destacados"; es una selección fija, no un ranking). */

@@ -4,7 +4,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.vitalab.app.navigation.LabApp
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
+import com.vitalab.app.navigation.LabRoot
 import com.vitalab.app.ui.theme.VitaLabTheme
 
 class MainActivity : ComponentActivity() {
@@ -13,7 +17,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             VitaLabTheme {
-                LabApp()
+                // Fondo y color de texto del tema para todo lo que cuelga de aquí (el login no está dentro de ningún Scaffold).
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    LabRoot()
+                }
             }
         }
     }

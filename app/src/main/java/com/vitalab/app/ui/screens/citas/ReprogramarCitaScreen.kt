@@ -14,7 +14,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -24,17 +23,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vitalab.app.data.Resumen
 import com.vitalab.app.data.franjasDisponibles
 import com.vitalab.app.data.proximasFechas
+import com.vitalab.app.data.remote.MENSAJE_SIN_CONEXION
+import com.vitalab.app.ui.components.BannerError
+import com.vitalab.app.ui.components.BotonEnvio
 import com.vitalab.app.ui.components.EncabezadoPantalla
 import com.vitalab.app.ui.components.EstadoVacio
 import com.vitalab.app.ui.components.PasoFormulario
@@ -58,7 +58,8 @@ fun ReprogramarCitaScreen(viewModel: ReprogramarCitaViewModel, onVolver: () -> U
         onHoraChange = viewModel::onHoraChange,
         onDomicilioChange = viewModel::onDomicilioChange,
         onDireccionChange = viewModel::onDireccionChange,
-        onGuardar = viewModel::onGuardar
+        onGuardar = viewModel::onGuardar,
+        onReintentar = viewModel::onReintentar
     )
 }
 
@@ -71,7 +72,8 @@ internal fun ReprogramarContenido(
     onDomicilioChange: (Boolean) -> Unit,
     onDireccionChange: (String) -> Unit,
     onGuardar: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onReintentar: () -> Unit = {}
 ) {
     LaunchedEffect(estado.guardado) { if (estado.guardado) onVolver() }
 
@@ -90,7 +92,16 @@ internal fun ReprogramarContenido(
                 estado.noReprogramable -> EstadoVacio(
                     Icons.Filled.Info, "Esta cita ya no se puede reprogramar porque no está programada.", "Volver", onVolver
                 )
-                else -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                else -> {
+                val scroll = rememberScrollState()
+                // El banner de error nace al final del formulario: sin esto queda cortado bajo el borde.
+                LaunchedEffect(estado.errorGeneral) {
+                    if (estado.errorGeneral != null) {
+                        withFrameNanos { }
+                        scroll.animateScrollTo(scroll.maxValue)
+                    }
+                }
+                Column(Modifier.weight(1f).verticalScroll(scroll)) {
                     PasoFormulario(1, "Fecha", completo = estado.fecha != null) {
                         SelectorFecha(estado.fechasDisponibles, estado.fecha, onFechaChange, estado.errorFecha)
                     }
@@ -102,17 +113,15 @@ internal fun ReprogramarContenido(
                     }
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         TarjetaResumenCosto(estado.resumen)
+                        // Mensaje del servidor o de la red junto al botón; lo elegido arriba no se pierde y «Reintentar» manda lo mismo.
                         estado.errorGeneral?.let {
-                            Text(
-                                it,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                            BannerError(
+                                mensaje = it,
+                                titulo = "No se pudo guardar el cambio",
+                                onReintentar = if (estado.errorReintentable) onReintentar else null
                             )
                         }
-                        Button(onClick = onGuardar, enabled = !estado.guardando, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (estado.guardando) "Guardando…" else "Guardar cambios")
-                        }
+                        BotonEnvio("Guardar cambios", "Enviando…", estado.guardando, onGuardar, Modifier.fillMaxWidth())
                         if (estado.intentado && listOf(estado.errorFecha, estado.errorHora, estado.errorDireccion).any { it != null }) {
                             Text(
                                 "Revisa los campos marcados en rojo.",
@@ -121,6 +130,7 @@ internal fun ReprogramarContenido(
                             )
                         }
                     }
+                }
                 }
             }
         }
@@ -151,6 +161,20 @@ private fun estadoDeEjemplo(domicilio: Boolean = false, intentado: Boolean = fal
 @Composable
 private fun ReprogramarPreview() {
     VitaLabTheme { ReprogramarContenido(estadoDeEjemplo(), {}, {}, {}, {}, {}, {}) }
+}
+
+@Preview(showBackground = true, showSystemUi = true)
+@Composable
+private fun ReprogramarEnviandoPreview() {
+    VitaLabTheme { ReprogramarContenido(estadoDeEjemplo().copy(guardando = true), {}, {}, {}, {}, {}, {}) }
+}
+
+@Preview(showBackground = true, showSystemUi = true)
+@Composable
+private fun ReprogramarSinConexionPreview() {
+    VitaLabTheme {
+        ReprogramarContenido(estadoDeEjemplo().copy(errorGeneral = MENSAJE_SIN_CONEXION, errorReintentable = true), {}, {}, {}, {}, {}, {})
+    }
 }
 
 @Preview(showBackground = true, showSystemUi = true)

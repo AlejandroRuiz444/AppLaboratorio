@@ -10,7 +10,10 @@ import com.vitalab.app.data.local.CitaExamen
 import com.vitalab.app.data.local.EstadoCita
 import com.vitalab.app.data.local.Paciente
 import com.vitalab.app.data.local.PacienteConConteo
+import com.vitalab.app.data.local.Usuario
+import com.vitalab.app.data.repository.CapturaFoto
 import com.vitalab.app.data.repository.Estadisticas
+import com.vitalab.app.data.repository.InfoExterna
 import com.vitalab.app.data.repository.LabRepository
 import com.vitalab.app.data.repository.PacienteDestino
 import com.vitalab.app.data.repository.Resultado
@@ -20,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import java.io.File
 
 /** Repositorio en memoria para probar ViewModels sin Room. Las reglas son las mismas, simplificadas. */
 class FakeLabRepository : LabRepository {
@@ -34,6 +38,37 @@ class FakeLabRepository : LabRepository {
     var resultadoForzado: Resultado<CitaCompleta>? = null
     var ultimaSolicitud: SolicitudCita? = null
     private var siguienteId = 1L
+
+    // --- Sesión ---
+    val usuario = MutableStateFlow<Usuario?>(Usuario(1, "ana", "hash", "Ana Torres"))
+    var sesionesCerradas = 0
+    /** Lo que responde `iniciarSesion`; los datos que recibió quedan en `ultimoLogin`. */
+    var resultadoLogin: Resultado<Usuario> = Resultado.Exito(Usuario(1, "ana", "hash", "Ana Torres"))
+    var ultimoLogin: Pair<String, String>? = null
+    override fun usuarioActual(): Flow<Usuario?> = usuario
+    override suspend fun iniciarSesion(usuario: String, clave: String): Resultado<Usuario> {
+        ultimoLogin = usuario to clave
+        return resultadoLogin
+    }
+    override fun cerrarSesion() { sesionesCerradas++; usuario.value = null }
+
+    // --- Operaciones remotas simuladas ---
+    /** Si no es null, reprogramar / cambiar estado / eliminar cita devuelven esto sin cambiar nada. */
+    var errorEscritura: Resultado.Error? = null
+    var errorEliminarPaciente: Resultado.Error? = null
+    /** Lo que devuelve `sincronizarCitas` y cuántas veces se llamó. */
+    var resultadoSync: Resultado<Unit> = Resultado.Exito(Unit)
+    var sincronizaciones = 0
+    var infoForzada: InfoExterna = InfoExterna.SinDatos("sin datos")
+    /** Si no es null, `infoExternaExamen` espera a que se complete (para observar el estado «cargando»). */
+    var puertaInfo: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    var examenesConsultados = mutableListOf<Int>()
+
+    // --- Foto ---
+    var capturasIniciadas = 0
+    var fotoConfirmada: Pair<Long, String>? = null
+    val capturasDescartadas = mutableListOf<String>()
+    var resultadoConfirmarFoto: Resultado<Unit> = Resultado.Exito(Unit)
 
     override fun examenesActivos(): Flow<List<Examen>> = examenes.map { l -> l.filter { it.activo } }
     override fun todosLosExamenes(): Flow<List<Examen>> = examenes
@@ -68,9 +103,11 @@ class FakeLabRepository : LabRepository {
         listaPacientes.update { l -> l.filter { it.id != id } + paciente.copy(id = id) }
         return Resultado.Exito(id)
     }
-    override suspend fun eliminarPaciente(id: Long) {
+    override suspend fun eliminarPaciente(id: Long): Resultado<Unit> {
+        errorEliminarPaciente?.let { return it }
         listaPacientes.update { l -> l.filter { it.id != id } }
         listaCitas.update { l -> l.filter { it.cita.pacienteId != id } }
+        return Resultado.Exito(Unit)
     }
 
     override fun citas(estado: EstadoCita?, consulta: String): Flow<List<CitaCompleta>> = listaCitas.map { l ->
@@ -105,14 +142,42 @@ class FakeLabRepository : LabRepository {
     }
 
     override suspend fun reprogramarCita(id: Long, fecha: Long, hora: String, domicilio: Boolean, direccion: String): Resultado<Unit> {
+        errorEscritura?.let { return it }
         listaCitas.update { l -> l.map { if (it.cita.id == id) it.copy(cita = it.cita.copy(fecha = fecha, hora = hora, domicilio = domicilio, direccion = direccion)) else it } }
         return Resultado.Exito(Unit)
     }
     override suspend fun cambiarEstadoCita(id: Long, estado: EstadoCita): Resultado<Unit> {
+        errorEscritura?.let { return it }
         listaCitas.update { l -> l.map { if (it.cita.id == id) it.copy(cita = it.cita.copy(estado = estado)) else it } }
         return Resultado.Exito(Unit)
     }
-    override suspend fun eliminarCita(id: Long) = listaCitas.update { l -> l.filter { it.cita.id != id } }
+    override suspend fun eliminarCita(id: Long): Resultado<Unit> {
+        errorEscritura?.let { return it }
+        listaCitas.update { l -> l.filter { it.cita.id != id } }
+        return Resultado.Exito(Unit)
+    }
+
+    override suspend fun sincronizarCitas(): Resultado<Unit> {
+        sincronizaciones++
+        return resultadoSync
+    }
+
+    override suspend fun infoExternaExamen(examenId: Int): InfoExterna {
+        examenesConsultados += examenId
+        puertaInfo?.await()
+        return infoForzada
+    }
+
+    override suspend fun iniciarCapturaFoto(citaId: Long): Resultado<CapturaFoto> {
+        capturasIniciadas++
+        return Resultado.Exito(CapturaFoto("ordenes/1_VL-1_$capturasIniciadas.jpg", "content://fake/ordenes/$capturasIniciadas.jpg"))
+    }
+    override suspend fun confirmarCapturaFoto(citaId: Long, ruta: String): Resultado<Unit> {
+        if (resultadoConfirmarFoto is Resultado.Exito) fotoConfirmada = citaId to ruta
+        return resultadoConfirmarFoto
+    }
+    override suspend fun descartarCapturaFoto(ruta: String) { capturasDescartadas += ruta }
+    override fun archivoFoto(ruta: String?): File? = ruta?.let { File(it) }
 
     override fun estadisticas(): Flow<Estadisticas> = estadisticasFlow
 }

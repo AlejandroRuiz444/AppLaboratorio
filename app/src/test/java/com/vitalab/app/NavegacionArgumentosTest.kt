@@ -13,14 +13,15 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ApplicationProvider
+import com.vitalab.app.data.local.Cita
 import com.vitalab.app.data.local.Paciente
-import com.vitalab.app.data.repository.PacienteDestino
 import com.vitalab.app.data.repository.Resultado
-import com.vitalab.app.data.repository.SolicitudCita
 import com.vitalab.app.navigation.Rutas
 import com.vitalab.app.ui.labViewModel
 import com.vitalab.app.viewmodel.CitaDetalleViewModel
 import com.vitalab.app.viewmodel.ExamenFormViewModel
+import com.vitalab.app.viewmodel.ExamenInfoViewModel
+import com.vitalab.app.viewmodel.FotoOrdenViewModel
 import com.vitalab.app.viewmodel.PacienteFormViewModel
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
@@ -51,12 +52,23 @@ class NavegacionArgumentosTest {
 
     @Test
     fun elIdDeLaRutaLlegaALosViewModelsDeDetalleYEdicion() {
-        val repo = ApplicationProvider.getApplicationContext<VitaLabApp>().container.repositorio
+        val container = ApplicationProvider.getApplicationContext<VitaLabApp>().container
+        val repo = container.repositorio
         val (pacienteId, cita) = runBlocking {
+            container.sesion.iniciarSesion("ana", "1234")
             val pid = (repo.guardarPaciente(Paciente(nombre = "Marta Ruiz", documento = "9988776655", telefono = "3001112233", correo = "m@m.com")) as Resultado.Exito).valor
-            repo.alternarEnOrden(1)
-            val solicitud = SolicitudCita(PacienteDestino.Existente(pid), LocalDate.of(2026, 11, 16).toEpochDay(), "7:00 a.m.", false, "")
-            pid to (repo.crearCitaDesdeOrden(solicitud) as Resultado.Exito).valor
+            // La cita se inserta directo en Room: crearla por el repositorio saldría a la red real (aquí no se prueba la API).
+            val citaId = container.database.citaDao().crearConLineas(
+                Cita(
+                    codigo = "VL-4321", pacienteId = pid, fecha = LocalDate.of(2026, 11, 16).toEpochDay(), hora = "7:00 a.m.",
+                    domicilio = false, direccion = "", adultoMayor = false, subtotal = 25_000, descuentoPaquete = 0,
+                    descuentoAdultoMayor = 0, recargoDomicilio = 0, usuarioId = 1
+                ),
+                mapOf(1 to 25_000)
+            )
+            // El examen 3 sin LOINC: su pantalla de información resuelve «sin datos» sin salir a internet (esto no prueba la red).
+            repo.guardarExamen(checkNotNull(repo.obtenerExamen(3)).copy(loinc = null))
+            pid to checkNotNull(container.database.citaDao().obtenerCompleta(citaId, 1))
         }
 
         lateinit var nav: NavHostController
@@ -80,6 +92,14 @@ class NavegacionArgumentosTest {
                     val estado by labViewModel<ExamenFormViewModel>().uiState.collectAsStateWithLifecycle()
                     Text("examen ${estado.nombre}")
                 }
+                composable(Rutas.EXAMEN_INFO, arguments = Rutas.argId) {
+                    val estado by labViewModel<ExamenInfoViewModel>().uiState.collectAsStateWithLifecycle()
+                    Text("info ${estado.examen?.nombre} vacio=${estado.info is com.vitalab.app.data.repository.InfoExterna.SinDatos}")
+                }
+                composable(Rutas.CITA_FOTO, arguments = Rutas.argId) {
+                    val estado by labViewModel<FotoOrdenViewModel>().uiState.collectAsStateWithLifecycle()
+                    Text("foto ${estado.codigoCita} sensor=${estado.sensorDisponible}")
+                }
             }
         }
 
@@ -91,5 +111,8 @@ class NavegacionArgumentosTest {
         irA(Rutas.pacienteEditar(pacienteId), "paciente Marta Ruiz edicion=true")
         irA(Rutas.PACIENTE_NUEVO, "paciente nuevo edicion=false")
         irA(Rutas.examenEditar(3), "examen Perfil lipídico")
+        irA(Rutas.examenInfo(3), "info Perfil lipídico vacio=true")
+        // En Robolectric no hay sensor de luz: la pantalla de la foto lo reporta y sigue funcionando.
+        irA(Rutas.citaFoto(cita.cita.id), "foto ${cita.cita.codigo} sensor=false")
     }
 }

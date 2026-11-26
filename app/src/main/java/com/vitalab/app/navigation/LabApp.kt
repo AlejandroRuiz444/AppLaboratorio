@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -39,6 +40,7 @@ import com.vitalab.app.data.catalogoExamenes
 import com.vitalab.app.ui.components.conteo
 import com.vitalab.app.ui.labViewModel
 import com.vitalab.app.ui.screens.ExamenFormScreen
+import com.vitalab.app.ui.screens.ExamenInfoScreen
 import com.vitalab.app.ui.screens.ExamenesScreen
 import com.vitalab.app.ui.screens.InicioContenido
 import com.vitalab.app.ui.screens.InicioScreen
@@ -47,6 +49,7 @@ import com.vitalab.app.ui.screens.citaDeEjemplo
 import com.vitalab.app.ui.screens.citas.AgendarCitaScreen
 import com.vitalab.app.ui.screens.citas.CitaDetalleScreen
 import com.vitalab.app.ui.screens.citas.CitasScreen
+import com.vitalab.app.ui.screens.citas.FotoOrdenScreen
 import com.vitalab.app.ui.screens.citas.ReprogramarCitaScreen
 import com.vitalab.app.ui.screens.estadisticas.EstadisticasScreen
 import com.vitalab.app.ui.screens.pacientes.PacienteFormScreen
@@ -85,7 +88,8 @@ private val rutasRaiz = pestanas.map { it.ruta }.toSet()
 fun LabApp() {
     val navController = rememberNavController()
 
-    // Fuera del NavHost, atado a la Activity: lo usan la insignia de la barra y la pantalla "Mi orden".
+    // Fuera del NavHost, atado al almacén de ViewModels del usuario activo (ver `LabRoot`): lo usan la insignia de la barra y la
+    // pantalla "Mi orden", y al cambiar de usuario se destruye con él.
     val ordenVm: OrdenViewModel = labViewModel()
     val orden by ordenVm.uiState.collectAsStateWithLifecycle()
 
@@ -96,7 +100,11 @@ fun LabApp() {
         launchSingleTop = true
     }
     fun abrir(ruta: String) = navController.navigate(ruta) { launchSingleTop = true }
-    val volver: () -> Unit = { navController.popBackStack() }
+    // Contra el doble toque en «Volver»: mientras la pantalla de debajo todavía se anima no está RESUMED, y un segundo toque
+    // sacaría también esa pantalla (desde ExamenInfo se volvería hasta Inicio).
+    val volver: () -> Unit = {
+        if (navController.currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED) navController.popBackStack()
+    }
 
     LabScaffold(rutaActual, cantidadOrden = orden.cantidad, onPestana = ::irAPestana) { padding ->
         NavHost(
@@ -124,11 +132,13 @@ fun LabApp() {
                     viewModel = labViewModel(),
                     onVerOrden = { irAPestana(Rutas.ORDEN) },
                     onNuevoExamen = { abrir(Rutas.EXAMEN_NUEVO) },
-                    onEditarExamen = { abrir(Rutas.examenEditar(it)) }
+                    onEditarExamen = { abrir(Rutas.examenEditar(it)) },
+                    onVerInfo = { abrir(Rutas.examenInfo(it)) }
                 )
             }
             composable(Rutas.EXAMEN_NUEVO) { ExamenFormScreen(viewModel = labViewModel(), onVolver = volver) }
             composable(Rutas.EXAMEN_EDITAR, arguments = Rutas.argId) { ExamenFormScreen(viewModel = labViewModel(), onVolver = volver) }
+            composable(Rutas.EXAMEN_INFO, arguments = Rutas.argId) { ExamenInfoScreen(viewModel = labViewModel(), onVolver = volver) }
 
             composable(Rutas.ORDEN) {
                 OrdenScreen(viewModel = ordenVm, onVerExamenes = { irAPestana(Rutas.EXAMENES) }, onAgendar = { abrir(Rutas.CITA_NUEVA) })
@@ -160,9 +170,11 @@ fun LabApp() {
                 CitaDetalleScreen(
                     viewModel = labViewModel(),
                     onVolver = volver,
-                    onReprogramar = { abrir(Rutas.citaReprogramar(it)) }
+                    onReprogramar = { abrir(Rutas.citaReprogramar(it)) },
+                    onFoto = { abrir(Rutas.citaFoto(it)) }
                 )
             }
+            composable(Rutas.CITA_FOTO, arguments = Rutas.argId) { FotoOrdenScreen(viewModel = labViewModel(), onVolver = volver) }
             composable(Rutas.CITA_REPROGRAMAR, arguments = Rutas.argId) {
                 ReprogramarCitaScreen(viewModel = labViewModel(), onVolver = volver)
             }

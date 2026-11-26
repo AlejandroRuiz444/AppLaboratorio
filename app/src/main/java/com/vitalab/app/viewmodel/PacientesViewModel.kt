@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.vitalab.app.data.local.PacienteConConteo
 import com.vitalab.app.data.repository.LabRepository
+import com.vitalab.app.data.repository.Resultado
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,8 +47,11 @@ class PacientesViewModel(private val repo: LabRepository) : ViewModel() {
         val paciente = porEliminar.value ?: return
         porEliminar.value = null
         viewModelScope.launch {
-            repo.eliminarPaciente(paciente.paciente.id)
-            mensaje.value = "Paciente eliminado"
+            // Sus citas que están en el servidor se borran allá primero: sin conexión no se borra nada y se avisa.
+            mensaje.value = when (val r = repo.eliminarPaciente(paciente.paciente.id)) {
+                is Resultado.Exito -> "Paciente eliminado"
+                is Resultado.Error -> r.mensaje
+            }
         }
     }
 }

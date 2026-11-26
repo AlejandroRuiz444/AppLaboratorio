@@ -9,10 +9,13 @@ import com.vitalab.app.data.local.AppDatabase
 import com.vitalab.app.data.local.CitaCompleta
 import com.vitalab.app.data.local.EstadoCita
 import com.vitalab.app.data.local.Paciente
+import com.vitalab.app.data.remote.crearCitasApi
+import com.vitalab.app.data.remote.crearMedlinePlusApi
 import com.vitalab.app.data.repository.PacienteDestino
 import com.vitalab.app.data.repository.Resultado
 import com.vitalab.app.data.repository.RoomLabRepository
 import com.vitalab.app.data.repository.SolicitudCita
+import com.vitalab.app.sesion.SesionManager
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -27,23 +30,41 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.time.LocalDate
 
-/** Room real (SQLite) corriendo en la JVM con Robolectric: prueba DAO, relaciones, FK y reglas del repositorio. */
+/**
+ * Room real (SQLite) corriendo en la JVM con Robolectric: prueba DAO, relaciones, FK y reglas del repositorio.
+ * Las citas viajan a un servidor MockAPI simulado sobre HTTP local (`MockApiServidor`); la sesión es la de `ana`.
+ */
 @RunWith(RobolectricTestRunner::class)
 class RoomLabRepositoryTest {
     private val contexto: Context get() = ApplicationProvider.getApplicationContext()
     private lateinit var db: AppDatabase
     private lateinit var repo: RoomLabRepository
+    private lateinit var servidor: MockApiServidor
+    private val prefs get() = contexto.getSharedPreferences("sesion-test", Context.MODE_PRIVATE)
+
+    private fun repositorioSobre(base: AppDatabase) = RoomLabRepository(
+        db = base,
+        sesion = SesionManager(prefs, base.usuarioDao()),
+        citasApi = crearCitasApi(servidor.urlBase()),
+        medlinePlusApi = crearMedlinePlusApi(servidor.urlBase()),
+        fotos = fotoStoragePrueba(contexto)
+    )
 
     private val lunes = LocalDate.of(2026, 11, 16).toEpochDay()
 
     @Before
     fun abrir() {
+        servidor = MockApiServidor()
         db = AppDatabase.crear(contexto, enMemoria = true)
-        repo = RoomLabRepository(db)
+        runBlocking { SesionManager(prefs, db.usuarioDao()).iniciarSesion("ana", "1234") }
+        repo = repositorioSobre(db)
     }
 
     @After
-    fun cerrar() = db.close()
+    fun cerrar() {
+        db.close()
+        servidor.cerrar()
+    }
 
     // --- Ayudas ---
 
@@ -82,14 +103,14 @@ class RoomLabRepositoryTest {
     fun ordenYCatalogoSobrevivenACerrarYReabrirLaBase() = runBlocking {
         // Base en archivo (no en memoria): se cierra y se vuelve a abrir como al reiniciar la app.
         var archivo = AppDatabase.crear(contexto)
-        var r = RoomLabRepository(archivo)
+        var r = repositorioSobre(archivo)
         r.alternarEnOrden(3)
         r.alternarEnOrden(8)
         r.setAdultoMayor(true)
         archivo.close()
 
         archivo = AppDatabase.crear(contexto)
-        r = RoomLabRepository(archivo)
+        r = repositorioSobre(archivo) // la sesión de ana sigue guardada en SharedPreferences: misma orden
         assertEquals(listOf(3, 8), r.orden().first().map { it.id })
         assertTrue(r.adultoMayor().first())
         assertEquals(11, r.todosLosExamenes().first().size) // no se sembró dos veces

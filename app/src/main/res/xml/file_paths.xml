@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Solo la carpeta de fotos de órdenes médicas (filesDir/ordenes/), nada más del almacenamiento privado. -->
+    <files-path name="ordenes" path="ordenes/" />
+</paths>

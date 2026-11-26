@@ -22,6 +22,10 @@ object Rutas {
     const val CITA_NUEVA = "cita/nueva"
     const val CITA_DETALLE = "cita/{$ARG_ID}"
     const val CITA_REPROGRAMAR = "cita/{$ARG_ID}/reprogramar"
+    /** Fotografiar o ver la foto de la orden médica de una cita. */
+    const val CITA_FOTO = "cita/{$ARG_ID}/foto"
+    /** «¿Qué mide este examen?» (MedlinePlus). */
+    const val EXAMEN_INFO = "examen/{$ARG_ID}/info"
     const val PACIENTES = "pacientes"
     const val PACIENTE_NUEVO = "paciente/nuevo"
     const val PACIENTE_EDITAR = "paciente/{$ARG_ID}/editar"
@@ -33,5 +37,7 @@ object Rutas {
     fun examenEditar(id: Int) = "examen/$id/editar"
     fun citaDetalle(id: Long) = "cita/$id"
     fun citaReprogramar(id: Long) = "cita/$id/reprogramar"
+    fun citaFoto(id: Long) = "cita/$id/foto"
+    fun examenInfo(id: Int) = "examen/$id/info"
     fun pacienteEditar(id: Long) = "paciente/$id/editar"
 }
